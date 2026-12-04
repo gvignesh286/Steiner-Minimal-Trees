@@ -328,10 +328,15 @@ def fig11_rectilinear():
                 arrowprops=dict(arrowstyle="->", color=sty.STEINER, shrinkB=7))
     ax.set_title(f"Rectilinear Steiner minimal tree\ntotal length = {t.length:.0f}   →   "
                  f"ratio = {t.length:.0f}/{L_mst:.0f} = 2/3")
+    # one shared legend for both panels, so entries common to both (terminals) appear once
+    legend = {}
     for ax in axes:
-        ax.legend(loc="lower center", bbox_to_anchor=(0.5, -0.32), ncol=3, fontsize=9)
+        for handle, label in zip(*ax.get_legend_handles_labels()):
+            legend.setdefault(label, handle)
     fig.suptitle("Grid (L1, 'Manhattan') distance, as on a chip: Steiner points can cut length by 1/3")
-    fig.tight_layout()
+    fig.tight_layout(rect=(0, 0.07, 1, 1))
+    fig.legend(legend.values(), legend.keys(), loc="lower center", ncol=len(legend), fontsize=9,
+               frameon=False)
     sty.save(fig, FIGURES / "11_rectilinear.png")
 
 
