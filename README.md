@@ -187,7 +187,9 @@ python run_all.py
 ```
 
 Individual steps: `make install`, `make test`, `make experiment`, `make conjecture`, `make figures`,
-`make readme`. `python scripts/run_experiment.py --quick` runs a small smoke test.
+`make readme`. `python scripts/run_experiment.py --quick` (and `python scripts/test_conjecture.py --quick`) run a
+small smoke test; quick runs write to `results/quick/` (git-ignored), so they never overwrite the
+committed results, figures or README table.
 
 **Exact results with GeoSteiner (optional).** Download and build GeoSteiner from
 <http://www.geosteiner.com/> (it is C source, not on PyPI), then put the `efst` and `bb` programs

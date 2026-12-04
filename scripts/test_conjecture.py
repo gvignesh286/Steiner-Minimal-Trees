@@ -77,7 +77,8 @@ def random_search(ns, samples_per_n, climb_steps, rng):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--quick", action="store_true",
+                    help="shorter random search, for a smoke test (writes to results/quick/)")
     ap.add_argument("--seed", type=int, default=453)
     args = ap.parse_args()
     rng = np.random.default_rng(args.seed)
@@ -91,14 +92,15 @@ def main():
     for n, (r, _) in random_search(range(3, 9), samples, steps, rng).items():
         rows.append(dict(family="random search", n=n, rho=r))
 
-    RESULTS.mkdir(exist_ok=True)
-    with open(RESULTS / "conjecture.csv", "w", newline="") as f:
+    out_dir = RESULTS / "quick" if args.quick else RESULTS
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_dir / "conjecture.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["family", "n", "rho", "reduction_pct"])
         w.writeheader()
         for r in rows:
             w.writerow(dict(family=r["family"], n=r["n"], rho=f"{r['rho']:.10f}",
                             reduction_pct=f"{100 * (1 - r['rho']):.4f}"))
-    print(f"wrote {RESULTS / 'conjecture.csv'}")
+    print(f"wrote {out_dir / 'conjecture.csv'}")
 
     print(f"\nSmallest rho per family (conjectured lower bound sqrt(3)/2 = {BOUND:.4f}):")
     fams = {}

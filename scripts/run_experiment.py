@@ -4,6 +4,9 @@ Writes
   results/random_trials.csv  (n, seed, L_mst, L_smt, rho, num_steiner_points, method)
   results/summary.json       (per-n mean / median / min / percentiles, trial counts, method)
 
+With --quick (a small smoke test) the same files go to results/quick/ instead, so the
+committed full results, figures and README table are never overwritten.
+
 Usage:  python scripts/run_experiment.py [--quick] [--workers K]
 """
 
@@ -80,7 +83,8 @@ def print_table(summary):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--quick", action="store_true", help="few trials, for a smoke test")
+    ap.add_argument("--quick", action="store_true",
+                    help="few trials, for a smoke test (writes to results/quick/)")
     ap.add_argument("--workers", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     args = ap.parse_args()
 
@@ -94,15 +98,16 @@ def main():
         rows = list(ex.map(trial, jobs, chunksize=8))
     print(f"{len(rows)} trials in {time.time() - t0:.1f} s using {args.workers} worker(s)")
 
-    RESULTS.mkdir(exist_ok=True)
-    with open(RESULTS / "random_trials.csv", "w", newline="") as f:
+    out_dir = RESULTS / "quick" if args.quick else RESULTS
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_dir / "random_trials.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=["n", "seed", "L_mst", "L_smt", "rho", "num_steiner_points", "method"])
         w.writeheader()
         for r in rows:
             w.writerow({**r, "L_mst": f"{r['L_mst']:.12f}", "L_smt": f"{r['L_smt']:.12f}", "rho": f"{r['rho']:.12f}"})
     summary = summarise(rows)
-    (RESULTS / "summary.json").write_text(json.dumps(summary, indent=2))
-    print(f"wrote {RESULTS / 'random_trials.csv'} and {RESULTS / 'summary.json'}")
+    (out_dir / "summary.json").write_text(json.dumps(summary, indent=2))
+    print(f"wrote {out_dir / 'random_trials.csv'} and {out_dir / 'summary.json'}")
     print_table(summary)
 
 
