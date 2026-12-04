@@ -188,12 +188,13 @@ at a crowded spot (the labels spread apart as you zoom in).
 
 **Is the Steiner tree always shorter?** It is never *longer*: the MST is itself a Steiner tree with
 no Steiner points, so the shortest Steiner tree is at most as long (ρ ≤ 1, and the solver falls back
-to the MST if it ever found nothing better). It is *strictly* shorter only when two edges of the MST
-meet at less than 120°. Every angle between neighbouring edges is labelled in both diagrams: **red**
-if it is below 120° (a Steiner point placed there shortens the tree) and **green** if it is 120° or
-more. When every MST angle is green, no Steiner point helps: the Steiner tree is the MST itself, 0%
-is saved, and the window says so in its title, the table ("Can Steiner points help here?") and the
-improvement plot. In the Steiner tree every angle is green: the 120° rule. The trade-off is
+to the MST if it ever found nothing better). Every angle between neighbouring edges is labelled in both diagrams: **red**
+if it is below 120° (a Steiner point placed right there shortens the tree) and **green** if it is
+120° or more. A red angle guarantees a saving. All-green does *not* guarantee the opposite: no
+Steiner point can be added directly, but a tree of a different shape can still be shorter (the
+"V with a gap" shape: every MST angle is at least 124.6°, yet the optimum is 3.59% shorter). When
+nothing shorter is found, the Steiner tree is the MST itself, 0% is saved, and the window says so in
+its title, the table ("Can Steiner points help here?") and the improvement plot. In the Steiner tree every angle is green: the 120° rule. The trade-off is
 computation: the MST takes well under a millisecond, while finding a Steiner tree is NP-hard (the
 run times are in the table).
 
@@ -202,7 +203,8 @@ experiment above), so most random layouts land between 1% and 5%. Large savings 
 layouts: the **Shape** button cycles through an equilateral triangle and a hexagon with its centre
 (13.40%, the conjectured maximum), a triangular lattice (12.87%), a square (8.93%), a 3 × 3 grid
 (6.70%), and three layouts where no Steiner point helps (0%): a triangle with a 130° angle, points
-in a straight line, and a regular hexagon (every MST angle is exactly 120°).
+in a straight line, and a regular hexagon (every MST angle is exactly 120°), plus a "V with a gap" (3.59%, with no
+angle below 120° in the MST).
 
 Each change recomputes both trees and shows:
 

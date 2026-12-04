@@ -67,8 +67,17 @@ def test_shapes_where_steiner_points_do_not_help(name):
     assert res.tree.length == pytest.approx(res.mst_length)  # never longer, and here not shorter either
     assert res.tree.num_steiner == 0
     assert visualize.smallest_angle(res.points, res.mst_edges) >= 120 - visualize.ANGLE_TOL
-    assert visualize.helps_verdict(res) == "no: every MST angle is ≥ 120°"
-    assert "no saving, the Steiner tree is the MST itself" in visualize.headline(res)
+    exact_known = res.n <= 4
+    assert visualize.helps_verdict(res) == ("no: the exact optimum is the MST" if exact_known else "no saving found")
+    assert "the MST itself" in visualize.headline(res)
+
+
+def test_v_with_a_gap_saves_although_every_mst_angle_is_at_least_120():
+    """All MST angles >= 120 does NOT mean no saving: reshaping the tree still helps."""
+    res = visualize.solve(visualize.SHAPES["V with a gap"]())
+    assert visualize.smallest_angle(res.points, res.mst_edges) >= 120
+    assert visualize.pct_saving(res.tree.length, res.mst_length) == pytest.approx(3.59, abs=0.01)
+    assert visualize.helps_verdict(res) == "yes: by reshaping the tree"
 
 
 @pytest.mark.parametrize("seed", range(30))

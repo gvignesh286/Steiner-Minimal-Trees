@@ -11,15 +11,17 @@ In the window:
   * type a number of points in the box and press Enter to draw a new random layout of that size;
   * "New points" draws another random layout with the same number of points;
   * "Shape" steps through preset shapes where Steiner points save much more than on random
-    points (up to the 13.4% maximum), and three where they save nothing;
+    points (up to the 13.4% maximum), one whose MST angles are all >= 120° yet still improves,
+    and three where they save nothing;
   * click inside either tree panel to add a point there;
   * "Clear" empties the canvas so you can place every point yourself by clicking;
   * "Angles" hides or shows the angle labels (useful with many points).
 
 Every angle between neighbouring edges is labelled: red if it is below 120° (a Steiner point
 placed there shortens the tree), green if it is 120° or more. The Steiner tree is never longer
-than the MST (the MST is itself a Steiner tree with no Steiner points); when every MST angle is
-already >= 120°, no Steiner point helps and the Steiner tree is the MST itself (0% saved).
+than the MST (the MST is itself a Steiner tree with no Steiner points). A red angle guarantees a
+saving; all-green MST angles do not guarantee there is none, since a tree of a different shape can
+still be shorter (the "V with a gap" shape shows this).
 
 Random points typically save only about 3% (see results/summary.json); big savings need
 special layouts such as equilateral triangles, which is what the shapes show.
@@ -72,6 +74,9 @@ SHAPES = {
     "triangular lattice": lambda: _fit(triangular_lattice_patch(4)),
     "square": lambda: _fit(unit_square()),
     "3 x 3 grid": lambda: _fit(square_grid(3)),
+    # every MST angle is >= 120 degrees, yet the exact optimum is 3.59% shorter: the two long edges
+    # leave from two nearby points and point only ~60 degrees apart, which the MST's angles hide
+    "V with a gap": lambda: np.array([[0.12, 0.777], [0.371, 0.238], [0.459, 0.223], [0.88, 0.643]]),
     # layouts where Steiner points do not help at all (every MST angle is already >= 120 degrees)
     "triangle with a 130° angle": lambda: _fit([[0.0, 0.0], [1.0, 0.0], [0.5, 0.5 * math.tan(math.radians(25))]]),
     "points in a straight line": lambda: _fit([[float(k), 0.0] for k in range(5)]),
@@ -153,7 +158,8 @@ def solve(points, restarts: int = 16, seed: int = 0) -> Result:
 
 
 def pct_saving(length: float, mst_length: float) -> float:
-    return 100 * (1 - length / mst_length) if mst_length > 0 else 0.0
+    p = 100 * (1 - length / mst_length) if mst_length > 0 else 0.0
+    return 0.0 if abs(p) < 1e-9 else p  # no "-0.00%" from rounding noise
 
 
 ANGLE_TOL = 1e-4  # degrees; angles this close below 120° count as 120°
@@ -190,18 +196,26 @@ def smallest_angle(points, edges) -> float | None:
     return min(angles) if angles else None
 
 
+def mst_has_low_angle(res: "Result") -> bool:
+    a = smallest_angle(res.points, res.mst_edges)
+    return a is not None and a < 120 - ANGLE_TOL
+
+
 def helps_verdict(res: "Result") -> str:
-    """Whether Steiner points shorten this tree, and why (in a few words)."""
+    """Whether Steiner points shorten this tree, and why (in a few words).
+
+    An MST angle below 120° guarantees a saving (a Steiner point placed there shortens the tree).
+    The converse is false: with every MST angle >= 120° no Steiner point can be added to the MST
+    directly, but a tree of a different shape can still be shorter (see the "V with a gap" shape).
+    """
     t = res.tree
     if t is None:
         return "no: needs 3+ points"
-    mst_min = smallest_angle(res.points, res.mst_edges)
     if t.length < res.mst_length - 1e-12:
-        return "yes: the MST has angles < 120°" if mst_min is not None and mst_min < 120 - ANGLE_TOL \
-            else "yes (by changing the tree's shape)"
-    return "no: every MST angle is ≥ 120°" if mst_min is None or mst_min >= 120 - ANGLE_TOL \
-        else "no improvement found"
-
+        return "yes: the MST has angles < 120°" if mst_has_low_angle(res) else "yes: by reshaping the tree"
+    if res.exact is not None:
+        return "no: the exact optimum is the MST"
+    return "no saving found"
 
 def metrics(res: Result) -> list[tuple[str, str, bool]]:
     """Rows of (measurement, value, highlight) describing the comparison."""
@@ -259,9 +273,9 @@ def headline(res: Result, what: str | None = None) -> str:
         return f"{what}: with only 2 points the shortest network is the single edge"
     t = res.tree
     if t.length >= res.mst_length - 1e-12:
-        a = smallest_angle(res.points, res.mst_edges)
-        why = "every MST angle is ≥ 120°" if a is None or a >= 120 - ANGLE_TOL else "no improvement found"
-        return f"{what}: no saving, the Steiner tree is the MST itself ({why})"
+        if res.exact is not None:
+            return f"{what}: no saving, the exact optimum is the MST itself"
+        return f"{what}: no saving found, the Steiner tree is the MST itself"
     return (f"{what}: the Steiner tree is {pct_saving(t.length, res.mst_length):.1f}% shorter "
             f"than the MST  (ρ = {t.ratio:.4f})")
 
@@ -431,12 +445,22 @@ def draw(fig, axes, res: Result, what: str | None = None) -> None:
         if res.exact is not None:
             ex = pct_saving(res.exact.length, res.mst_length)
             ax_conv.axhline(ex, color="#16a34a", ls=":", lw=1.8, label=f"exact optimum ({ex:.2f}%)")
-        if t.num_steiner == 0:
-            ax_conv.text(0.5, 0.55, "No Steiner point shortens this tree:\nevery angle in the MST is already ≥ 120°,"
-                         "\nso the Steiner tree stays equal to the MST (0% saved)." if helps_verdict(res).startswith(
-                             "no: every") else "No shorter tree was found (0% saved).",
-                         transform=ax_conv.transAxes, ha="center", va="center", fontsize=9, color=sty.TERMINAL,
-                         bbox=dict(boxstyle="round,pad=0.4", fc="#f3f4f6", ec="#d1d5db"))
+        note = None
+        if t.length >= res.mst_length - 1e-12:  # no saving
+            if mst_has_low_angle(res):
+                note = "No shorter tree was found (0% saved)."
+            else:
+                ending = ("The exact optimum confirms\nthere is none here (0% saved)." if res.exact is not None
+                          else f"None of the {len(t.traces)} restarts found one (0% saved).")
+                note = ("Every MST angle is ≥ 120°, so no Steiner point\ncan be added to the MST directly. "
+                        "A tree of a\ndifferent shape can sometimes still be shorter.\n" + ending)
+        elif not mst_has_low_angle(res):  # saving, although every MST angle is >= 120 degrees
+            note = ("Every MST angle is ≥ 120°, so no Steiner point can be\nadded to the MST directly "
+                    "(one greedy run saves 0%).\nA tree of a different shape is still shorter:\nthe restarts found it.")
+        if note:
+            ax_conv.text(0.5, 0.5, note, transform=ax_conv.transAxes, ha="center", va="center", fontsize=8.5,
+                         color=sty.TERMINAL, zorder=10,
+                         bbox=dict(boxstyle="round,pad=0.4", fc="#f3f4f6", ec="#d1d5db", alpha=0.95))
         longest = max(len(tr) for tr in t.traces)
         ax_conv.set_xlim(-0.3, max(1, longest - 1) + 0.3)
         if t.num_steiner == 0 and max(max(saved(tr)) for tr in t.traces) <= 1e-9:
