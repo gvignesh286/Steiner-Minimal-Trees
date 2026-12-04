@@ -176,27 +176,44 @@ python visualize.py              # asks how many points, then opens a window
 python visualize.py -n 12        # 12 random points (--edges 11 does the same: an MST on n points has n - 1 edges)
 ```
 
-In the window, type a number of points and press Enter, press **New points** for a fresh random
-layout, click inside either tree panel to add a point there, or press **Clear** and place every point
-yourself. Each change recomputes both trees and shows:
+```bash
+python visualize.py --shape "triangular lattice"   # a preset shape; see python visualize.py --help
+```
 
-* **the two trees**: the MST (gray) and the Steiner tree (orange, with its added Steiner points),
-  each with its number of edges and total length; for 6 points or fewer, edge lengths and the 120°
-  angles at each Steiner point are labelled;
+In the window, type a number of points and press Enter for a new random layout of that size, press
+**New points** for another layout of the same size, **Shape** to step through preset shapes, click
+inside either tree panel to add a point there, or press **Clear** and place every point yourself.
+
+**What to expect.** On random points Steiner points save only about **3%** on average (the
+experiment above), so most random layouts land between 1% and 5%. Large savings need special
+layouts: the **Shape** button cycles through an equilateral triangle and a hexagon with its centre
+(13.40%, the conjectured maximum), a triangular lattice (12.87%), a square (8.93%), a 3 × 3 grid
+(6.70%) and a regular hexagon (0%: there, no Steiner point helps at all).
+
+Each change recomputes both trees and shows:
+
+* **the two trees**: the MST (gray) and the Steiner tree (orange, with its added Steiner points
+  drawn as rings and the MST dashed underneath for comparison), each with its number of edges and
+  total length; for 6 points or fewer, edge lengths and the 120° angles at each Steiner point are
+  labelled. A Steiner point can sit very close to a terminal (when the angle there is just under
+  120°), so the terminal is drawn inside the ring;
 * **a measurements table**: length saved (absolute and %), the Steiner ratio ρ, the share of the
-  largest saving thought possible (13.4%, ρ = √3/2), the worst deviation from the 120° rule, run
-  times, and how each stage of the method improves on the MST: *Method 1*, one greedy run from the
-  MST, versus *Method 2*, the best of 16 randomised restarts (the default solver), plus the exact
-  optimum and the heuristic's gap to it for 3–4 points;
+  largest saving thought possible (13.4%, ρ = √3/2), an independent validity check of the drawn
+  tree (connected, no cycles, length equal to the sum of its edges), the worst deviation from the
+  120° rule, the average saving for random sets of that size from the experiment, run times, and how
+  each stage of the method improves on the MST: *Method 1*, one greedy run from the MST, versus
+  *Method 2*, the best of 16 randomised restarts (the default solver), plus the exact optimum and the
+  heuristic's gap to it for 3–4 points;
 * **an improvement plot**: % shorter than the MST after each Steiner point is inserted, for the
   greedy run, the winning restart and every other restart.
 
-The same measurements are printed in the terminal. `python visualize.py -n 30 --save out.png`
-writes the window to a PNG instead (this is how the image below was made).
+The same measurements are printed in the terminal. `--save out.png` writes the window to a PNG
+instead; the image below was made with `python visualize.py --shape "triangular lattice" --save
+figures/13_visualizer.png`.
 
 ![Interactive visualizer](figures/13_visualizer.png)
-*30 random points: the Steiner tree is 2.8% shorter than the MST. The winning restart starts from
-a worse tree than the MST but ends 0.14% shorter than the single greedy run.*
+*A triangular lattice of 10 points: the Steiner tree is 12.87% shorter than the MST. One greedy run
+from the MST gets stuck at 8.93%; the best of the 16 restarts reaches 12.87%.*
 
 ## How to run
 

@@ -4,13 +4,19 @@
     python visualize.py -n 12                 # 12 random points
     python visualize.py --edges 9             # same as -n 10 (an MST on n points has n - 1 edges)
     python visualize.py -n 12 --seed 3        # a different (reproducible) random layout
+    python visualize.py --shape "square"      # a preset shape (see --help for the list)
     python visualize.py -n 8 --save out.png   # write a PNG instead of opening a window
 
 In the window:
-  * type a number of points in the box and press Enter to draw that many random points;
-  * "New points" draws a fresh random layout with the same number of points;
+  * type a number of points in the box and press Enter to draw a new random layout of that size;
+  * "New points" draws another random layout with the same number of points;
+  * "Shape" steps through preset shapes where Steiner points save much more than on random
+    points (up to the 13.4% maximum), and one where they save nothing;
   * click inside either tree panel to add a point there;
   * "Clear" empties the canvas so you can place every point yourself by clicking.
+
+Random points typically save only about 3% (see results/summary.json); big savings need
+special layouts such as equilateral triangles, which is what the shapes show.
 
 Every update recomputes both trees and the measurements: the length of each tree, how much
 shorter the Steiner tree is (absolute, %, and the Steiner ratio rho = L(Steiner) / L(MST)),
@@ -23,22 +29,86 @@ right panel plots the tree length after every Steiner point the heuristic insert
 from __future__ import annotations
 
 import argparse
+import json
 import math
 import sys
 import time
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 
 from steiner.exact_small import exact_smt
 from steiner.mst import kruskal
-from steiner.pointsets import random_uniform
+from steiner.pointsets import (equilateral_triangle, hexagonal_lattice_patch, random_uniform, regular_polygon,
+                               square_grid, triangular_lattice_patch, unit_square)
 from steiner.smt_heuristic import SteinerTree, steiner_tree
 
 BOUND = math.sqrt(3) / 2  # Gilbert-Pollak: rho >= sqrt(3)/2 is conjectured for every point set
 MAX_SAVING_PCT = 100 * (1 - BOUND)  # 13.40%
 MAX_POINTS = 200
 VIEW = (-0.05, 1.05)  # both tree panels show the unit square, where random and clicked points live
+SUMMARY = Path(__file__).resolve().parent / "results" / "summary.json"
+
+
+def _fit(P, margin: float = 0.12) -> np.ndarray:
+    """Scale and centre a point set into the unit square (keeping its shape)."""
+    P = np.asarray(P, dtype=float)
+    lo, hi = P.min(axis=0), P.max(axis=0)
+    scale = (1 - 2 * margin) / max(hi - lo)
+    return (P - (lo + hi) / 2) * scale + 0.5
+
+
+# preset layouts: name -> points (each scaled into the unit square)
+SHAPES = {
+    "equilateral triangle": lambda: _fit(equilateral_triangle()),
+    "hexagon + centre": lambda: _fit(hexagonal_lattice_patch(1)),
+    "triangular lattice": lambda: _fit(triangular_lattice_patch(4)),
+    "square": lambda: _fit(unit_square()),
+    "3 x 3 grid": lambda: _fit(square_grid(3)),
+    "regular hexagon": lambda: _fit(regular_polygon(6)),
+}
+
+
+def random_layout(n: int, layout: int) -> np.ndarray:
+    """Random layout number ``layout`` of ``n`` points. Different n give unrelated layouts."""
+    return random_uniform(n, rng=np.random.default_rng([layout, n]))
+
+
+def _random_average(n: int) -> tuple[int, float] | None:
+    """(n', mean % saved) from the experiment for the tested size closest to n, if available."""
+    try:
+        by_n = json.loads(SUMMARY.read_text())["by_n"]
+    except (OSError, ValueError, KeyError):
+        return None
+    m = min((int(k) for k in by_n), key=lambda k: (abs(k - n), k))
+    return m, by_n[str(m)]["mean_reduction_pct"]
+
+
+def tree_check(tree: SteinerTree) -> str:
+    """Independent sanity check of a Steiner tree: spans every terminal, connected, |E| = |V| - 1,
+    every Steiner point has degree 3, and the reported length equals the sum of the drawn edges."""
+    V = len(tree.points)
+    adj: list[list[int]] = [[] for _ in range(V)]
+    for i, j in tree.edges:
+        adj[i].append(j)
+        adj[j].append(i)
+    seen, stack = {0}, [0]
+    while stack:
+        for w in adj[stack.pop()]:
+            if w not in seen:
+                seen.add(w)
+                stack.append(w)
+    problems = []
+    if len(seen) != V:
+        problems.append("not connected")
+    if len(tree.edges) != V - 1:
+        problems.append("has a cycle")
+    if any(len(adj[s]) != 3 for s in tree.steiner):
+        problems.append("Steiner point degree != 3")
+    if abs(sum(math.dist(tree.points[i], tree.points[j]) for i, j in tree.edges) - tree.length) > 1e-9:
+        problems.append("length mismatch")
+    return "yes ✓" if not problems else "NO: " + ", ".join(problems)
 
 
 # --------------------------------------------------------------- computation
@@ -104,6 +174,7 @@ def metrics(res: Result) -> list[tuple[str, str, bool]]:
          False),
     ]
     err = max_angle_error(t)
+    rows.append(("Valid tree? (connected, no cycles)", tree_check(t), False))
     rows.append(("120° rule: worst angle error",
                  "no Steiner points" if err is None else ("< 0.001° (passes)" if err < 1e-3 else f"{err:.3f}°"),
                  False))
@@ -117,27 +188,35 @@ def metrics(res: Result) -> list[tuple[str, str, bool]]:
     if res.exact is not None:
         gap = max(0.0, 100 * (t.length / res.exact.length - 1))  # clip float noise below 0
         rows.append(("Exact optimum (n ≤ 4)", f"{res.exact.length:.4f}  (heuristic gap {gap:.2f}%)", False))
+    avg = _random_average(n)
+    if avg is not None:
+        rows.append((f"Average for random {avg[0]}-point sets", f"{avg[1]:.2f}% saved (from the experiment)",
+                     False))
     rows.append(("Run time: MST / Steiner", f"{1e3 * res.mst_seconds:.1f} ms  /  {1e3 * res.tree_seconds:.0f} ms",
                  False))
     return rows
 
 
-def headline(res: Result) -> str:
+def headline(res: Result, what: str | None = None) -> str:
     if res.n < 2:
         return "Click in a panel to add points (or type a number and press Enter)"
+    what = what or f"{res.n} points"
     if res.tree is None:
-        return f"{res.n} points: with only 2 points the shortest network is the single edge"
+        return f"{what}: with only 2 points the shortest network is the single edge"
     t = res.tree
-    return (f"{res.n} points: the Steiner tree is {pct_saving(t.length, res.mst_length):.1f}% shorter "
+    return (f"{what}: the Steiner tree is {pct_saving(t.length, res.mst_length):.1f}% shorter "
             f"than the MST  (ρ = {t.ratio:.4f})")
 
 
 _ASCII = str.maketrans({"ρ": "rho", "°": " deg", "≤": "<=", "√": "sqrt", "×": "x", "…": "..."})
 
 
-def print_metrics(res: Result) -> None:
+_ASCII.update(str.maketrans({"✓": "OK"}))
+
+
+def print_metrics(res: Result, what: str | None = None) -> None:
     """Print the measurements (plain ASCII, since Windows consoles may not print Greek letters)."""
-    print("\n" + headline(res).translate(_ASCII))
+    print("\n" + headline(res, what).translate(_ASCII))
     for name, value, _ in metrics(res):
         print(f"  {name.translate(_ASCII):<40} {value.translate(_ASCII)}")
 
@@ -148,8 +227,6 @@ def _setup_tree_axes(ax):
     ax.set_ylim(*VIEW)
     ax.set_aspect("equal")
     ax.grid(True, color="#eceff3", lw=0.8, zorder=0)
-    ax.set_xlabel("x")
-    ax.set_ylabel("y")
 
 
 def _angle_arcs(ax, tree: SteinerTree, sty):
@@ -170,7 +247,7 @@ def _angle_arcs(ax, tree: SteinerTree, sty):
             sty.angle_arc(ax, p, a1, a2, r=0.035, inset=12, text=f"{a2 - a1:.0f}°", fontsize=8, text_r=0.075)
 
 
-def draw(fig, axes, res: Result) -> None:
+def draw(fig, axes, res: Result, what: str | None = None) -> None:
     from steiner import plotting as sty
 
     ax_mst, ax_smt, ax_tab, ax_conv = axes
@@ -192,8 +269,15 @@ def draw(fig, axes, res: Result) -> None:
 
     t = res.tree
     if t is not None:
-        sty.draw_tree(ax_smt, t, kind="smt", label="Steiner tree edge", terminal_label="point (terminal)",
-                      steiner_label="Steiner point (added junction)")
+        # the MST, faint and dashed underneath, so it is easy to see what the Steiner points changed
+        sty.draw_edges(ax_smt, P, res.mst_edges, kind="mst", label="MST (for comparison)", lw=1.2, alpha=0.6,
+                       ls=(0, (4, 3)), zorder=1)
+        # Steiner points as large rings drawn UNDER the terminals: a Steiner point can sit very close to
+        # a terminal (when the angle there is just under 120°), and both must stay visible
+        sty.draw_edges(ax_smt, t.points, t.edges, kind="smt", label="Steiner tree edge")
+        sty.draw_steiner_points(ax_smt, t.points[t.steiner], size=150, label="Steiner point (added junction)",
+                                zorder=5)
+        sty.draw_terminals(ax_smt, P, label="point (terminal)", zorder=6)
         if small:
             _angle_arcs(ax_smt, t, sty)
         plural = "" if t.num_steiner == 1 else "s"
@@ -207,7 +291,7 @@ def draw(fig, axes, res: Result) -> None:
         ax_smt.set_title("Steiner tree\n(needs at least 3 points)", fontsize=11)
     for ax in (ax_mst, ax_smt):
         if ax.get_legend_handles_labels()[0]:
-            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.12), ncol=3, fontsize=8)
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.07), ncol=2, fontsize=8)
 
     # measurements table
     ax_tab.axis("off")
@@ -242,11 +326,11 @@ def draw(fig, axes, res: Result) -> None:
             ax_conv.plot(saved(t.traces[k]), color=sty.MST, lw=0.8, alpha=0.5,
                          label=f"other restarts ({len(others)})" if k == others[0] else None)
         tr0 = saved(t.traces[0])
-        ax_conv.plot(tr0, color=sty.ACCENT, lw=1.8, marker="o", ms=3,
+        ax_conv.plot(tr0, color=sty.ACCENT, lw=1.6, marker="o", ms=3, zorder=4,  # on top where they overlap
                      label=f"Method 1: one greedy run ({tr0[-1]:.2f}%)")
         if t.best_restart != 0:
             trb = saved(t.traces[t.best_restart])
-            ax_conv.plot(trb, color=sty.STEINER, lw=2.2, marker="o", ms=3,
+            ax_conv.plot(trb, color=sty.STEINER, lw=4, marker="o", ms=5, zorder=3,
                          label=f"Method 2: best restart ({trb[-1]:.2f}%)")
         else:
             ax_conv.plot([], [], color=sty.STEINER, lw=2.2, label="Method 2: best restart = the greedy run")
@@ -261,7 +345,7 @@ def draw(fig, axes, res: Result) -> None:
                        framealpha=0.95)
         ax_conv.grid(True, color="#eceff3", lw=0.8)
 
-    fig.suptitle(headline(res), fontsize=13, fontweight="bold")
+    fig.suptitle(headline(res, what), fontsize=13, fontweight="bold")
 
 
 def build_figure():
@@ -280,34 +364,52 @@ def build_figure():
 
 # ---------------------------------------------------------------- the app
 class App:
-    def __init__(self, n: int, seed: int, restarts: int):
+    def __init__(self, n: int, seed: int, restarts: int, shape: str | None = None):
         import matplotlib.pyplot as plt
         from matplotlib.widgets import Button, TextBox
 
         self.seed, self.restarts = seed, restarts
-        self.points = random_uniform(n, seed)
+        self.shape_names = list(SHAPES)
+        self.shape_index = -1
+        self.what: str | None = None
         self.fig, self.axes = build_figure()
-        self.box = TextBox(self.fig.add_axes((0.14, 0.02, 0.08, 0.045)), "Number of points ",
-                           initial=str(n))
+        self.box = TextBox(self.fig.add_axes((0.14, 0.02, 0.07, 0.045)), "Number of points ", initial=str(n))
         self.box.on_submit(self.on_count)
-        self.btn_new = Button(self.fig.add_axes((0.25, 0.02, 0.12, 0.045)), "New points")
+        self.btn_new = Button(self.fig.add_axes((0.23, 0.02, 0.11, 0.045)), "New points")
         self.btn_new.on_clicked(self.on_new)
-        self.btn_clear = Button(self.fig.add_axes((0.39, 0.02, 0.12, 0.045)), "Clear")
+        self.btn_shape = Button(self.fig.add_axes((0.36, 0.02, 0.11, 0.045)), "Shape")
+        self.btn_shape.on_clicked(self.on_shape)
+        self.btn_clear = Button(self.fig.add_axes((0.49, 0.02, 0.11, 0.045)), "Clear")
         self.btn_clear.on_clicked(self.on_clear)
-        self.fig.text(0.53, 0.042, "Click inside a tree panel to add a point there.", fontsize=9,
+        self.fig.text(0.62, 0.042, "Click inside a tree panel to add a point there.", fontsize=9,
                       va="center", color="#6b7280")
+        if shape is not None:
+            self.shape_index = self.shape_names.index(shape)
+            self.points = SHAPES[shape]()
+            self.what = f"{shape} ({len(self.points)} points)"
+        else:
+            self.set_random(n)
+        self.points = np.asarray(self.points, dtype=float)
         self.fig.canvas.mpl_connect("button_press_event", self.on_click)
         self.update()
         plt.show()
 
     def update(self) -> None:
+        # keep the box showing the current number of points, without triggering a new layout
+        self.box.eventson = False
+        self.box.set_val(str(len(self.points)))
+        self.box.eventson = True
         self.fig.suptitle("Computing…", fontsize=13, fontweight="bold")
         self.fig.canvas.draw_idle()
         self.fig.canvas.flush_events()
         res = solve(self.points, self.restarts, self.seed)
-        draw(self.fig, self.axes, res)
-        print_metrics(res)
+        draw(self.fig, self.axes, res, self.what)
+        print_metrics(res, self.what)
         self.fig.canvas.draw_idle()
+
+    def set_random(self, n: int) -> None:
+        self.points = random_layout(n, self.seed)
+        self.what = f"{n} random points (layout #{self.seed})"
 
     def on_count(self, text: str) -> None:
         try:
@@ -320,17 +422,24 @@ class App:
             self.fig.canvas.draw_idle()
             return
         self.fig._suptitle.set_color("black")
-        self.points = random_uniform(n, self.seed)
+        self.seed += 1  # every request gets a fresh layout
+        self.set_random(n)
         self.update()
 
     def on_new(self, _event) -> None:
-        self.seed += 1
         n = len(self.points) if len(self.points) >= 2 else 10
-        self.points = random_uniform(n, self.seed)
-        self.box.set_val(str(n))  # triggers on_count -> update
+        self.box.set_val(str(n))  # triggers on_count -> a fresh random layout
+
+    def on_shape(self, _event) -> None:
+        self.shape_index = (self.shape_index + 1) % len(self.shape_names)
+        name = self.shape_names[self.shape_index]
+        self.points = SHAPES[name]()
+        self.what = f"{name} ({len(self.points)} points)"
+        self.update()
 
     def on_clear(self, _event) -> None:
         self.points = np.empty((0, 2))
+        self.what = None
         self.update()
 
     def on_click(self, event) -> None:
@@ -342,6 +451,7 @@ class App:
         if len(self.points) >= MAX_POINTS:
             return
         self.points = np.vstack([self.points, [[event.xdata, event.ydata]]])
+        self.what = f"{len(self.points)} points (placed by hand)"
         self.update()
 
 
@@ -366,12 +476,15 @@ def main(argv=None) -> None:
     g = ap.add_mutually_exclusive_group()
     g.add_argument("-n", "--points", type=int, help="number of random points")
     g.add_argument("--edges", type=int, help="number of MST edges (uses edges + 1 points)")
-    ap.add_argument("--seed", type=int, default=0, help="random layout seed (default 0)")
+    g.add_argument("--shape", choices=list(SHAPES), help="a preset shape instead of random points")
+    ap.add_argument("--seed", type=int, default=0, help="random layout number (default 0)")
     ap.add_argument("--restarts", type=int, default=16, help="heuristic restarts (default 16)")
     ap.add_argument("--save", metavar="FILE", help="save a PNG and exit instead of opening a window")
     args = ap.parse_args(argv)
 
-    if args.points is not None:
+    if args.shape is not None:
+        n = len(SHAPES[args.shape]())
+    elif args.points is not None:
         n = args.points
     elif args.edges is not None:
         n = args.edges + 1
@@ -389,13 +502,17 @@ def main(argv=None) -> None:
         matplotlib.use("Agg")
         from steiner import plotting as sty
 
-        res = solve(random_uniform(n, args.seed), restarts, args.seed)
-        print_metrics(res)
+        if args.shape is not None:
+            P, what = SHAPES[args.shape](), f"{args.shape} ({n} points)"
+        else:
+            P, what = random_layout(n, args.seed), f"{n} random points (layout #{args.seed})"
+        res = solve(P, restarts, args.seed)
+        print_metrics(res, what)
         fig, axes = build_figure()
-        draw(fig, axes, res)
+        draw(fig, axes, res, what)
         sty.save(fig, args.save)
     else:
-        App(n, args.seed, restarts)
+        App(n, args.seed, restarts, args.shape)
 
 
 if __name__ == "__main__":
