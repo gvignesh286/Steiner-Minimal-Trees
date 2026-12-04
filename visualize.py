@@ -11,9 +11,15 @@ In the window:
   * type a number of points in the box and press Enter to draw a new random layout of that size;
   * "New points" draws another random layout with the same number of points;
   * "Shape" steps through preset shapes where Steiner points save much more than on random
-    points (up to the 13.4% maximum), and one where they save nothing;
+    points (up to the 13.4% maximum), and three where they save nothing;
   * click inside either tree panel to add a point there;
-  * "Clear" empties the canvas so you can place every point yourself by clicking.
+  * "Clear" empties the canvas so you can place every point yourself by clicking;
+  * "Angles" hides or shows the angle labels (useful with many points).
+
+Every angle between neighbouring edges is labelled: red if it is below 120° (a Steiner point
+placed there shortens the tree), green if it is 120° or more. The Steiner tree is never longer
+than the MST (the MST is itself a Steiner tree with no Steiner points); when every MST angle is
+already >= 120°, no Steiner point helps and the Steiner tree is the MST itself (0% saved).
 
 Random points typically save only about 3% (see results/summary.json); big savings need
 special layouts such as equilateral triangles, which is what the shapes show.
@@ -66,6 +72,9 @@ SHAPES = {
     "triangular lattice": lambda: _fit(triangular_lattice_patch(4)),
     "square": lambda: _fit(unit_square()),
     "3 x 3 grid": lambda: _fit(square_grid(3)),
+    # layouts where Steiner points do not help at all (every MST angle is already >= 120 degrees)
+    "triangle with a 130° angle": lambda: _fit([[0.0, 0.0], [1.0, 0.0], [0.5, 0.5 * math.tan(math.radians(25))]]),
+    "points in a straight line": lambda: _fit([[float(k), 0.0] for k in range(5)]),
     "regular hexagon": lambda: _fit(regular_polygon(6)),
 }
 
@@ -122,6 +131,7 @@ class Result:
     tree_seconds: float
     exact: SteinerTree | None  # exact SMT for 3 <= n <= 4, else None
     restarts: int
+    show_angles: bool = True
 
     @property
     def n(self) -> int:
@@ -146,10 +156,51 @@ def pct_saving(length: float, mst_length: float) -> float:
     return 100 * (1 - length / mst_length) if mst_length > 0 else 0.0
 
 
-def max_angle_error(tree: SteinerTree) -> float | None:
-    """Largest |angle - 120 deg| over all Steiner points (None if there are none)."""
-    errs = [abs(a - 120.0) for gaps in tree.steiner_angles() for a in gaps]
-    return max(errs) if errs else None
+ANGLE_TOL = 1e-4  # degrees; angles this close below 120° count as 120°
+ANGLE_OK = "#16a34a"  # angle >= 120°: no Steiner point can shorten the tree there
+ANGLE_LOW = "#dc2626"  # angle < 120°: a Steiner point there shortens the tree
+
+
+def junction_angles(points, edges) -> list[tuple[int, float, float]]:
+    """Angles between neighbouring edges at every vertex where two or more edges meet.
+
+    Returns (vertex, start direction in degrees, angle in degrees) for every angle of at most 180°
+    (at a vertex with two edges only the smaller side, which is the one that matters).
+    """
+    nbrs: list[list[int]] = [[] for _ in range(len(points))]
+    for i, j in edges:
+        nbrs[i].append(j)
+        nbrs[j].append(i)
+    out = []
+    for v, ns in enumerate(nbrs):
+        if len(ns) < 2:
+            continue
+        p = points[v]
+        th = sorted(math.degrees(math.atan2(points[q][1] - p[1], points[q][0] - p[0])) % 360 for q in ns)
+        gaps = [(th[k], th[k + 1] - th[k]) for k in range(len(th) - 1)] + [(th[-1], th[0] + 360 - th[-1])]
+        keep = [(a, g) for a, g in gaps if g <= 180 + 1e-9]
+        if len(ns) == 2:
+            keep = keep[:1]  # a straight line has two 180° sides: label one
+        out += [(v, a, g) for a, g in keep]
+    return out
+
+
+def smallest_angle(points, edges) -> float | None:
+    angles = [g for _, _, g in junction_angles(points, edges)]
+    return min(angles) if angles else None
+
+
+def helps_verdict(res: "Result") -> str:
+    """Whether Steiner points shorten this tree, and why (in a few words)."""
+    t = res.tree
+    if t is None:
+        return "no: needs 3+ points"
+    mst_min = smallest_angle(res.points, res.mst_edges)
+    if t.length < res.mst_length - 1e-12:
+        return "yes: the MST has angles < 120°" if mst_min is not None and mst_min < 120 - ANGLE_TOL \
+            else "yes (by changing the tree's shape)"
+    return "no: every MST angle is ≥ 120°" if mst_min is None or mst_min >= 120 - ANGLE_TOL \
+        else "no improvement found"
 
 
 def metrics(res: Result) -> list[tuple[str, str, bool]]:
@@ -173,11 +224,14 @@ def metrics(res: Result) -> list[tuple[str, str, bool]]:
         (f"Share of max possible saving ({MAX_SAVING_PCT:.1f}%)", f"{100 * save_pct / MAX_SAVING_PCT:.0f}%",
          False),
     ]
-    err = max_angle_error(t)
+    rows.append(("Can Steiner points help here?", helps_verdict(res), True))
     rows.append(("Valid tree? (connected, no cycles)", tree_check(t), False))
-    rows.append(("120° rule: worst angle error",
-                 "no Steiner points" if err is None else ("< 0.001° (passes)" if err < 1e-3 else f"{err:.3f}°"),
-                 False))
+    a_mst, a_smt = smallest_angle(res.points, res.mst_edges), smallest_angle(t.points, t.edges)
+
+    def fmt(a):
+        return "none" if a is None else f"{a:.1f}°"
+
+    rows.append(("Smallest angle: MST / Steiner tree", f"{fmt(a_mst)}  /  {fmt(a_smt)}", False))
     greedy = t.traces[0][-1] if t.traces else t.length
     rows += [
         ("Method 1: one greedy run", f"{greedy:.4f}  ({pct_saving(greedy, res.mst_length):.2f}% saved)", False),
@@ -204,6 +258,10 @@ def headline(res: Result, what: str | None = None) -> str:
     if res.tree is None:
         return f"{what}: with only 2 points the shortest network is the single edge"
     t = res.tree
+    if t.length >= res.mst_length - 1e-12:
+        a = smallest_angle(res.points, res.mst_edges)
+        why = "every MST angle is ≥ 120°" if a is None or a >= 120 - ANGLE_TOL else "no improvement found"
+        return f"{what}: no saving, the Steiner tree is the MST itself ({why})"
     return (f"{what}: the Steiner tree is {pct_saving(t.length, res.mst_length):.1f}% shorter "
             f"than the MST  (ρ = {t.ratio:.4f})")
 
@@ -211,7 +269,7 @@ def headline(res: Result, what: str | None = None) -> str:
 _ASCII = str.maketrans({"ρ": "rho", "°": " deg", "≤": "<=", "√": "sqrt", "×": "x", "…": "..."})
 
 
-_ASCII.update(str.maketrans({"✓": "OK"}))
+_ASCII.update(str.maketrans({"✓": "OK", "≥": ">="}))
 
 
 def print_metrics(res: Result, what: str | None = None) -> None:
@@ -229,22 +287,51 @@ def _setup_tree_axes(ax):
     ax.grid(True, color="#eceff3", lw=0.8, zorder=0)
 
 
-def _angle_arcs(ax, tree: SteinerTree, sty):
-    """Mark the three 120-degree angles at every Steiner point."""
-    nbrs: dict[int, list[int]] = {s: [] for s in tree.steiner}
-    for i, j in tree.edges:
-        if i in nbrs:
-            nbrs[i].append(j)
-        if j in nbrs:
-            nbrs[j].append(i)
-    for s, ns in nbrs.items():
-        p = tree.points[s]
-        th = sorted(math.degrees(math.atan2(tree.points[q][1] - p[1], tree.points[q][0] - p[0])) for q in ns)
-        for k in range(len(th)):
-            a1, a2 = th[k], th[(k + 1) % len(th)]
-            if a2 <= a1:
-                a2 += 360
-            sty.angle_arc(ax, p, a1, a2, r=0.035, inset=12, text=f"{a2 - a1:.0f}°", fontsize=8, text_r=0.075)
+def _label_angles(ax, points, edges, n_points: int, sty) -> bool:
+    """Draw and label every angle between neighbouring edges. Returns True if any is below 120°."""
+    points = np.asarray(points, dtype=float)
+    shortest = np.full(len(points), np.inf)
+    for i, j in edges:
+        d = math.dist(points[i], points[j])
+        shortest[i] = min(shortest[i], d)
+        shortest[j] = min(shortest[j], d)
+    fs = 7.5 if n_points <= 12 else 6.5 if n_points <= 40 else 5
+    scale = fs / 7.5
+    half_w, half_h = 0.034 * scale, 0.017 * scale  # rough half size of a label like "120°", in data units
+    placed: list[tuple[float, float]] = []
+    any_low = False
+    for v, a1, ang in junction_angles(points, edges):
+        low = ang < 120 - ANGLE_TOL
+        any_low |= low
+        color = ANGLE_LOW if low else ANGLE_OK
+        x, y = points[v]
+        r = float(np.clip(0.35 * shortest[v], 0.026, 0.04))  # outside the dot drawn at the vertex
+        inset = min(10.0, 0.18 * ang)  # gaps between neighbouring arcs, so they never read as a ring
+        th = np.radians(np.linspace(a1 + inset, a1 + ang - inset, 30))
+        ax.plot(x + r * np.cos(th), y + r * np.sin(th), color=color, lw=1.3, zorder=7, solid_capstyle="butt")
+        mid = math.radians(a1 + ang / 2)
+        c, s_ = math.cos(mid), math.sin(mid)
+        # push the label outwards along the angle's bisector until it no longer overlaps another label
+        tr = r + 0.03 * scale
+        for _ in range(12):
+            tx, ty = x + tr * c, y + tr * s_
+            if all(abs(tx - px) > 2 * half_w or abs(ty - py) > 2 * half_h for px, py in placed):
+                break
+            tr += 0.022 * scale
+        placed.append((tx, ty))
+        if tr > r + 0.04 * scale:  # moved out: a thin leader line back to the arc
+            ax.plot([x + r * c, tx - half_h * c], [y + r * s_, ty - half_h * s_], color=color, lw=0.6,
+                    alpha=0.7, zorder=7)
+        text = f"{min(ang, 119.9):.1f}°" if low and ang > 119.5 else f"{ang:.0f}°"
+        ax.text(tx, ty, text, color=color, fontsize=fs, ha="center", va="center", zorder=8,
+                bbox=dict(boxstyle="round,pad=0.08", fc="white", ec="none", alpha=0.85))
+    return any_low
+
+
+def _angle_legend(ax, any_low: bool) -> None:
+    if any_low:
+        ax.plot([], [], color=ANGLE_LOW, lw=1.4, label="angle < 120° (can be shortened)")
+    ax.plot([], [], color=ANGLE_OK, lw=1.4, label="angle ≥ 120°")
 
 
 def draw(fig, axes, res: Result, what: str | None = None) -> None:
@@ -261,6 +348,8 @@ def draw(fig, axes, res: Result, what: str | None = None) -> None:
     if res.n:
         sty.draw_edges(ax_mst, P, res.mst_edges, kind="mst", label="MST edge")
         sty.draw_terminals(ax_mst, P, label="point (terminal)")
+        if res.show_angles:
+            _angle_legend(ax_mst, _label_angles(ax_mst, P, res.mst_edges, res.n, sty))
         if small:
             for i, j in res.mst_edges:
                 sty.label_edge(ax_mst, P[i], P[j], f"{math.dist(P[i], P[j]):.2f}", offset=0.04, fontsize=8)
@@ -278,12 +367,15 @@ def draw(fig, axes, res: Result, what: str | None = None) -> None:
         sty.draw_steiner_points(ax_smt, t.points[t.steiner], size=150, label="Steiner point (added junction)",
                                 zorder=5)
         sty.draw_terminals(ax_smt, P, label="point (terminal)", zorder=6)
-        if small:
-            _angle_arcs(ax_smt, t, sty)
+        if res.show_angles:
+            _angle_legend(ax_smt, _label_angles(ax_smt, t.points, t.edges, res.n, sty))
         plural = "" if t.num_steiner == 1 else "s"
-        ax_smt.set_title(f"Steiner tree ({t.num_steiner} Steiner point{plural} added)\n{len(t.edges)} edges · "
-                         f"length {t.length:.4f} · {pct_saving(t.length, res.mst_length):.2f}% shorter",
-                         fontsize=11, color=sty.STEINER)
+        if t.num_steiner == 0:
+            head = "Steiner tree = the MST (no Steiner point helps)"
+        else:
+            head = f"Steiner tree ({t.num_steiner} Steiner point{plural} added)"
+        ax_smt.set_title(f"{head}\n{len(t.edges)} edges · length {t.length:.4f} · "
+                         f"{pct_saving(t.length, res.mst_length):.2f}% shorter", fontsize=11, color=sty.STEINER)
     else:
         if res.n:
             sty.draw_edges(ax_smt, P, res.mst_edges, kind="smt")
@@ -291,7 +383,8 @@ def draw(fig, axes, res: Result, what: str | None = None) -> None:
         ax_smt.set_title("Steiner tree\n(needs at least 3 points)", fontsize=11)
     for ax in (ax_mst, ax_smt):
         if ax.get_legend_handles_labels()[0]:
-            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.07), ncol=2, fontsize=8)
+            ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.06), ncol=3, fontsize=7.5,
+                      columnspacing=1.0, handlelength=1.6)
 
     # measurements table
     ax_tab.axis("off")
@@ -338,6 +431,16 @@ def draw(fig, axes, res: Result, what: str | None = None) -> None:
         if res.exact is not None:
             ex = pct_saving(res.exact.length, res.mst_length)
             ax_conv.axhline(ex, color="#16a34a", ls=":", lw=1.8, label=f"exact optimum ({ex:.2f}%)")
+        if t.num_steiner == 0:
+            ax_conv.text(0.5, 0.55, "No Steiner point shortens this tree:\nevery angle in the MST is already ≥ 120°,"
+                         "\nso the Steiner tree stays equal to the MST (0% saved)." if helps_verdict(res).startswith(
+                             "no: every") else "No shorter tree was found (0% saved).",
+                         transform=ax_conv.transAxes, ha="center", va="center", fontsize=9, color=sty.TERMINAL,
+                         bbox=dict(boxstyle="round,pad=0.4", fc="#f3f4f6", ec="#d1d5db"))
+        longest = max(len(tr) for tr in t.traces)
+        ax_conv.set_xlim(-0.3, max(1, longest - 1) + 0.3)
+        if t.num_steiner == 0 and max(max(saved(tr)) for tr in t.traces) <= 1e-9:
+            ax_conv.set_ylim(-1, 1)
         ax_conv.set_xlabel("Steiner points inserted")
         ax_conv.set_ylabel("% shorter than the MST")
         ax_conv.xaxis.get_major_locator().set_params(integer=True)
@@ -375,13 +478,16 @@ class App:
         self.fig, self.axes = build_figure()
         self.box = TextBox(self.fig.add_axes((0.14, 0.02, 0.07, 0.045)), "Number of points ", initial=str(n))
         self.box.on_submit(self.on_count)
-        self.btn_new = Button(self.fig.add_axes((0.23, 0.02, 0.11, 0.045)), "New points")
+        self.btn_new = Button(self.fig.add_axes((0.23, 0.02, 0.1, 0.045)), "New points")
         self.btn_new.on_clicked(self.on_new)
-        self.btn_shape = Button(self.fig.add_axes((0.36, 0.02, 0.11, 0.045)), "Shape")
+        self.btn_shape = Button(self.fig.add_axes((0.345, 0.02, 0.1, 0.045)), "Shape")
         self.btn_shape.on_clicked(self.on_shape)
-        self.btn_clear = Button(self.fig.add_axes((0.49, 0.02, 0.11, 0.045)), "Clear")
+        self.btn_clear = Button(self.fig.add_axes((0.46, 0.02, 0.1, 0.045)), "Clear")
         self.btn_clear.on_clicked(self.on_clear)
-        self.fig.text(0.62, 0.042, "Click inside a tree panel to add a point there.", fontsize=9,
+        self.show_angles = True
+        self.btn_angles = Button(self.fig.add_axes((0.575, 0.02, 0.1, 0.045)), "Angles: on")
+        self.btn_angles.on_clicked(self.on_angles)
+        self.fig.text(0.69, 0.042, "Click inside a tree panel to add a point there.", fontsize=9,
                       va="center", color="#6b7280")
         if shape is not None:
             self.shape_index = self.shape_names.index(shape)
@@ -403,6 +509,7 @@ class App:
         self.fig.canvas.draw_idle()
         self.fig.canvas.flush_events()
         res = solve(self.points, self.restarts, self.seed)
+        res.show_angles = self.show_angles
         draw(self.fig, self.axes, res, self.what)
         print_metrics(res, self.what)
         self.fig.canvas.draw_idle()
@@ -435,6 +542,11 @@ class App:
         name = self.shape_names[self.shape_index]
         self.points = SHAPES[name]()
         self.what = f"{name} ({len(self.points)} points)"
+        self.update()
+
+    def on_angles(self, _event) -> None:
+        self.show_angles = not self.show_angles
+        self.btn_angles.label.set_text(f"Angles: {'on' if self.show_angles else 'off'}")
         self.update()
 
     def on_clear(self, _event) -> None:

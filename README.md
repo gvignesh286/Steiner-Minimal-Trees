@@ -183,24 +183,38 @@ python visualize.py --shape "triangular lattice"   # a preset shape; see python 
 In the window, type a number of points and press Enter for a new random layout of that size, press
 **New points** for another layout of the same size, **Shape** to step through preset shapes, click
 inside either tree panel to add a point there, or press **Clear** and place every point yourself.
+**Angles** hides or shows the angle labels; with many points, use the window's zoom tool to look
+at a crowded spot (the labels spread apart as you zoom in).
+
+**Is the Steiner tree always shorter?** It is never *longer*: the MST is itself a Steiner tree with
+no Steiner points, so the shortest Steiner tree is at most as long (ρ ≤ 1, and the solver falls back
+to the MST if it ever found nothing better). It is *strictly* shorter only when two edges of the MST
+meet at less than 120°. Every angle between neighbouring edges is labelled in both diagrams: **red**
+if it is below 120° (a Steiner point placed there shortens the tree) and **green** if it is 120° or
+more. When every MST angle is green, no Steiner point helps: the Steiner tree is the MST itself, 0%
+is saved, and the window says so in its title, the table ("Can Steiner points help here?") and the
+improvement plot. In the Steiner tree every angle is green: the 120° rule. The trade-off is
+computation: the MST takes well under a millisecond, while finding a Steiner tree is NP-hard (the
+run times are in the table).
 
 **What to expect.** On random points Steiner points save only about **3%** on average (the
 experiment above), so most random layouts land between 1% and 5%. Large savings need special
 layouts: the **Shape** button cycles through an equilateral triangle and a hexagon with its centre
 (13.40%, the conjectured maximum), a triangular lattice (12.87%), a square (8.93%), a 3 × 3 grid
-(6.70%) and a regular hexagon (0%: there, no Steiner point helps at all).
+(6.70%), and three layouts where no Steiner point helps (0%): a triangle with a 130° angle, points
+in a straight line, and a regular hexagon (every MST angle is exactly 120°).
 
 Each change recomputes both trees and shows:
 
 * **the two trees**: the MST (gray) and the Steiner tree (orange, with its added Steiner points
   drawn as rings and the MST dashed underneath for comparison), each with its number of edges and
-  total length; for 6 points or fewer, edge lengths and the 120° angles at each Steiner point are
-  labelled. A Steiner point can sit very close to a terminal (when the angle there is just under
-  120°), so the terminal is drawn inside the ring;
+  total length and with every angle labelled (red below 120°, green at or above); for 6 points or
+  fewer the edge lengths are labelled too. A Steiner point can sit very close to a terminal (when the
+  angle there is just under 120°), so the terminal is drawn inside the ring;
 * **a measurements table**: length saved (absolute and %), the Steiner ratio ρ, the share of the
-  largest saving thought possible (13.4%, ρ = √3/2), an independent validity check of the drawn
-  tree (connected, no cycles, length equal to the sum of its edges), the worst deviation from the
-  120° rule, the average saving for random sets of that size from the experiment, run times, and how
+  largest saving thought possible (13.4%, ρ = √3/2), whether Steiner points can help here and why,
+  an independent validity check of the drawn tree (connected, no cycles, length equal to the sum of
+  its edges), the smallest angle in each tree, the average saving for random sets of that size from the experiment, run times, and how
   each stage of the method improves on the MST: *Method 1*, one greedy run from the MST, versus
   *Method 2*, the best of 16 randomised restarts (the default solver), plus the exact optimum and the
   heuristic's gap to it for 3–4 points;

@@ -36,8 +36,45 @@ def test_metrics_equilateral_triangle():
     assert rows["Length saved"].endswith("13.40%")
     assert rows["Steiner ratio rho = L(Steiner)/L(MST)"] == "0.8660"
     assert rows["Share of max possible saving (13.4%)"] == "100%"
-    assert rows["120° rule: worst angle error"].startswith("< 0.001°")
+    assert rows["Smallest angle: MST / Steiner tree"] == "60.0°  /  120.0°"
+    assert rows["Can Steiner points help here?"] == "yes: the MST has angles < 120°"
     assert "heuristic gap 0.00%" in rows["Exact optimum (n ≤ 4)"]
+
+
+def test_junction_angles():
+    # a "+" shape: four 90-degree angles at the centre, nothing at the leaves
+    P = np.array([[0.5, 0.5], [1, 0.5], [0.5, 1], [0, 0.5], [0.5, 0]])
+    angles = visualize.junction_angles(P, [(0, 1), (0, 2), (0, 3), (0, 4)])
+    assert [v for v, _, _ in angles] == [0, 0, 0, 0]
+    assert [round(g, 6) for _, _, g in angles] == [90, 90, 90, 90]
+    # a vertex with two edges: only the smaller side is reported; a straight line gives one 180
+    bend = visualize.junction_angles(np.array([[0, 0], [1, 0], [1 + math.cos(2), math.sin(2)]]), [(0, 1), (1, 2)])
+    assert len(bend) == 1 and bend[0][2] == pytest.approx(math.degrees(math.pi - 2))
+    line = visualize.junction_angles(np.array([[0, 0], [1, 0], [2, 0]]), [(0, 1), (1, 2)])
+    assert len(line) == 1 and line[0][2] == pytest.approx(180)
+
+
+@pytest.mark.parametrize("seed", range(15))
+def test_steiner_tree_angles_are_all_at_least_120(seed):
+    """Every angle in the drawn Steiner tree is >= 120 degrees (the angles shown in green)."""
+    t = steiner_tree(random_uniform(12, seed))
+    assert visualize.smallest_angle(t.points, t.edges) >= 120 - visualize.ANGLE_TOL
+
+
+@pytest.mark.parametrize("name", ["triangle with a 130° angle", "points in a straight line", "regular hexagon"])
+def test_shapes_where_steiner_points_do_not_help(name):
+    res = visualize.solve(visualize.SHAPES[name]())
+    assert res.tree.length == pytest.approx(res.mst_length)  # never longer, and here not shorter either
+    assert res.tree.num_steiner == 0
+    assert visualize.smallest_angle(res.points, res.mst_edges) >= 120 - visualize.ANGLE_TOL
+    assert visualize.helps_verdict(res) == "no: every MST angle is ≥ 120°"
+    assert "no saving, the Steiner tree is the MST itself" in visualize.headline(res)
+
+
+@pytest.mark.parametrize("seed", range(30))
+def test_steiner_tree_is_never_longer_than_the_mst(seed):
+    res = visualize.solve(random_uniform(7, seed), restarts=4)
+    assert res.tree.length <= res.mst_length + 1e-12
 
 
 @pytest.mark.parametrize("n", [0, 1, 2, 3, 12])
@@ -66,7 +103,8 @@ def test_different_counts_give_unrelated_layouts():
 
 @pytest.mark.parametrize("name, saving", [("equilateral triangle", 13.40), ("hexagon + centre", 13.40),
                                           ("triangular lattice", 12.87), ("square", 8.93), ("3 x 3 grid", 6.70),
-                                          ("regular hexagon", 0.00)])
+                                          ("triangle with a 130° angle", 0.00),
+                                          ("points in a straight line", 0.00), ("regular hexagon", 0.00)])
 def test_shapes(name, saving):
     P = visualize.SHAPES[name]()
     assert P.min() >= 0 and P.max() <= 1  # fits the view
@@ -101,6 +139,10 @@ def test_app_interactions():
     assert app.box.text == "3"
     app.on_shape(None)
     assert len(app.points) == 7  # hexagon + centre
+    app.on_angles(None)
+    assert not app.show_angles and app.btn_angles.label.get_text() == "Angles: off"
+    app.on_angles(None)
+    assert app.show_angles
     app.on_clear(None)
     assert len(app.points) == 0
     for x, y in [(0.1, 0.1), (0.9, 0.2), (0.5, 0.8)]:
