@@ -164,6 +164,40 @@ below.
 * **Transportation:** road and rail networks, where intersections act as Steiner points.
 * (Also: phylogenetic trees in biology, and soap-film / minimal-surface physics.)
 
+## Interactive visualizer
+
+`visualize.py` lets you choose the points and watch both methods side by side:
+
+```bash
+python visualize.py              # asks how many points, then opens a window
+```
+
+```bash
+python visualize.py -n 12        # 12 random points (--edges 11 does the same: an MST on n points has n - 1 edges)
+```
+
+In the window, type a number of points and press Enter, press **New points** for a fresh random
+layout, click inside either tree panel to add a point there, or press **Clear** and place every point
+yourself. Each change recomputes both trees and shows:
+
+* **the two trees**: the MST (gray) and the Steiner tree (orange, with its added Steiner points),
+  each with its number of edges and total length; for 6 points or fewer, edge lengths and the 120°
+  angles at each Steiner point are labelled;
+* **a measurements table**: length saved (absolute and %), the Steiner ratio ρ, the share of the
+  largest saving thought possible (13.4%, ρ = √3/2), the worst deviation from the 120° rule, run
+  times, and how each stage of the method improves on the MST: *Method 1*, one greedy run from the
+  MST, versus *Method 2*, the best of 16 randomised restarts (the default solver), plus the exact
+  optimum and the heuristic's gap to it for 3–4 points;
+* **an improvement plot**: % shorter than the MST after each Steiner point is inserted, for the
+  greedy run, the winning restart and every other restart.
+
+The same measurements are printed in the terminal. `python visualize.py -n 30 --save out.png`
+writes the window to a PNG instead (this is how the image below was made).
+
+![Interactive visualizer](figures/13_visualizer.png)
+*30 random points: the Steiner tree is 2.8% shorter than the MST. The winning restart starts from
+a worse tree than the MST but ends 0.14% shorter than the single greedy run.*
+
 ## How to run
 
 Requires Python 3.10+.
@@ -201,10 +235,12 @@ been tested against a live install.)
 ## Repo structure
 
 ```
+visualize.py        interactive MST vs Steiner tree visualizer with measurements
 steiner/
   geometry.py       distances, angles, Fermat point (closed form) and Weiszfeld iteration
   mst.py            Kruskal's algorithm with a hand-written union-find (Euclidean and L1)
-  smt_heuristic.py  Euclidean Steiner tree heuristic (upper bound on the SMT)
+  smt_heuristic.py  Euclidean Steiner tree heuristic (upper bound on the SMT); records the
+                    tree length after every insertion (SteinerTree.traces) for the visualizer
   exact_small.py    exact SMT for n = 3 and n = 4, used to validate the heuristic
   rectilinear.py    rectilinear MST and exact rectilinear SMT (Hanan grid, n <= 6)
   topology.py       number of full Steiner topologies, (2n - 5)!!

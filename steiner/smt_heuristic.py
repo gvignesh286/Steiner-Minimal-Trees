@@ -60,6 +60,11 @@ class SteinerTree:
     n_terminals: int
     method: str = "heuristic"
     mst_length: float = field(default=float("nan"))
+    # Convergence record (heuristic only): traces[r] lists the tree length at the
+    # start of restart r and after every Steiner-point insertion in it;
+    # best_restart is the index of the restart whose tree was returned.
+    traces: list[list[float]] = field(default_factory=list)
+    best_restart: int = 0
 
     @property
     def num_steiner(self) -> int:
@@ -239,7 +244,8 @@ class _Tree:
         return touched
 
 
-def _run_once(terminals: np.ndarray, rng: np.random.Generator | None, max_rounds: int) -> _Tree:
+def _run_once(terminals: np.ndarray, rng: np.random.Generator | None, max_rounds: int,
+              trace: list[float] | None = None) -> _Tree:
     if rng is None:
         edges, _ = kruskal(terminals)
     else:
@@ -248,6 +254,8 @@ def _run_once(terminals: np.ndarray, rng: np.random.Generator | None, max_rounds
         noise = 1.0 + START_NOISE * rng.random(D.shape)
         edges, _ = kruskal_matrix(D * np.triu(noise) + (D * np.triu(noise)).T)
     tree = _Tree(terminals, edges)
+    if trace is not None:
+        trace.append(tree.length())
     for _ in range(max_rounds):
         cands = tree.candidates()
         if not cands:
@@ -267,6 +275,8 @@ def _run_once(terminals: np.ndarray, rng: np.random.Generator | None, max_rounds
                 seeds.update(tree.adj[t])
             tree.smooth(tree.steiner_cluster(seeds))
             touched = tree.cleanup()
+        if trace is not None:
+            trace.append(tree.length())
     return tree
 
 
@@ -295,15 +305,18 @@ def steiner_tree(points, restarts: int = 16, seed: int = 0, max_rounds: int | No
     max_rounds = 10 * n + 10 if max_rounds is None else max_rounds
     rng = np.random.default_rng(seed)
 
-    best: tuple[float, _Tree, np.ndarray] | None = None
+    best: tuple[float, _Tree, np.ndarray, int] | None = None
+    traces: list[list[float]] = []
     for r in range(max(1, restarts)):
         order = np.arange(n) if r == 0 else rng.permutation(n)
-        tree = _run_once(P[order], None if r == 0 else rng, max_rounds)
+        trace: list[float] = []
+        tree = _run_once(P[order], None if r == 0 else rng, max_rounds, trace)
+        traces.append(trace)
         L = tree.length()
         if best is None or L < best[0] - 1e-13:
-            best = (L, tree, order)
+            best = (L, tree, order, r)
 
-    L, tree, order = best
+    L, tree, order, best_r = best
     # Map permuted terminal j -> original index order[j]; Steiner points follow.
     index = {j: int(order[j]) for j in range(n)}
     steiner_ids = [s for s in range(n, len(tree.pos)) if tree.alive[s]]
@@ -321,5 +334,6 @@ def steiner_tree(points, restarts: int = 16, seed: int = 0, max_rounds: int | No
     edges.sort()
     if L > L_mst:  # cannot happen (every move shortens), but guarantee it
         mst_edges, _ = kruskal(P)
-        return SteinerTree(P.copy(), mst_edges, [], L_mst, n, mst_length=L_mst)
-    return SteinerTree(pts, edges, list(range(n, n + len(steiner_ids))), L, n, mst_length=L_mst)
+        return SteinerTree(P.copy(), mst_edges, [], L_mst, n, mst_length=L_mst, traces=traces)
+    return SteinerTree(pts, edges, list(range(n, n + len(steiner_ids))), L, n, mst_length=L_mst,
+                       traces=traces, best_restart=best_r)

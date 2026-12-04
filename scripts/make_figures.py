@@ -9,8 +9,11 @@ from __future__ import annotations
 import csv
 import math
 
-import matplotlib.pyplot as plt
-import numpy as np
+import matplotlib
+
+matplotlib.use("Agg")  # files only, no windows
+import matplotlib.pyplot as plt  # noqa: E402
+import numpy as np  # noqa: E402
 
 from _common import FIGURES, RESULTS
 from steiner import plotting as sty
